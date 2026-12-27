@@ -1,0 +1,6 @@
+{
+  "name": "Ramu Ai",
+  "description": "আধুনিক বাংলা ও ইংরেজি এআই সহকারী অ্যাপ — চ্যাট, ছবি বিশ্লেষণ, লেখালেখি, অনুবাদ ও কুইজ তৈরির জন্য।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

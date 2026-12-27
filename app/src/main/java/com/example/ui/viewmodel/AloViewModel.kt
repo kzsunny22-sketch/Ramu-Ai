@@ -1,0 +1,502 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.R
+import com.example.ai.AloAiService
+import com.example.data.AloDatabase
+import com.example.data.ChatRepository
+import com.example.data.ConversationEntity
+import com.example.data.PreferencesStore
+import com.example.ui.model.AppTab
+import com.example.ui.model.ChatUiMessage
+import com.example.ui.model.ResponseLanguage
+import com.example.ui.model.StudioTool
+import com.example.ui.model.StudioUiState
+import com.example.ui.model.ThemePreference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+private const val TAG = "AloViewModel"
+private const val MAX_IMAGE_DIMENSION = 1024
+
+class AloViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val aiService = AloAiService()
+    private val repository = ChatRepository(AloDatabase.getInstance(application).conversationDao())
+    private val prefs = PreferencesStore(application)
+
+    private val _activeTab = MutableStateFlow(AppTab.CHAT)
+    val activeTab: StateFlow<AppTab> = _activeTab.asStateFlow()
+
+    val themePreference: StateFlow<ThemePreference> = prefs.themePreference
+    val responseLanguage: StateFlow<ResponseLanguage> = prefs.responseLanguage
+
+    val savedConversations: StateFlow<List<ConversationEntity>> = repository.conversations
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
+    private val _currentConversationId = MutableStateFlow<Long?>(null)
+    val currentConversationId: StateFlow<Long?> = _currentConversationId.asStateFlow()
+
+    private val _messages = MutableStateFlow<List<ChatUiMessage>>(emptyList())
+    val messages: StateFlow<List<ChatUiMessage>> = _messages.asStateFlow()
+
+    private val _inputText = MutableStateFlow("")
+    val inputText: StateFlow<String> = _inputText.asStateFlow()
+
+    private val _attachedImage = MutableStateFlow<Bitmap?>(null)
+    val attachedImage: StateFlow<Bitmap?> = _attachedImage.asStateFlow()
+
+    private val _isGeneratingChat = MutableStateFlow(false)
+    val isGeneratingChat: StateFlow<Boolean> = _isGeneratingChat.asStateFlow()
+
+    private val _chatNotice = MutableStateFlow<String?>(null)
+    val chatNotice: StateFlow<String?> = _chatNotice.asStateFlow()
+
+    private val _activeStudioTool = MutableStateFlow<StudioTool?>(null)
+    val activeStudioTool: StateFlow<StudioTool?> = _activeStudioTool.asStateFlow()
+
+    private val _studioState = MutableStateFlow<StudioUiState>(StudioUiState.Idle)
+    val studioState: StateFlow<StudioUiState> = _studioState.asStateFlow()
+
+    private var chatJob: Job? = null
+    private var studioJob: Job? = null
+    private var lastFailedPrompt: Pair<String, Bitmap?>? = null
+
+    fun selectTab(tab: AppTab) {
+        _activeTab.value = tab
+    }
+
+    fun setThemePreference(preference: ThemePreference) {
+        prefs.setThemePreference(preference)
+    }
+
+    fun setResponseLanguage(language: ResponseLanguage) {
+        prefs.setResponseLanguage(language)
+    }
+
+    fun updateInputText(value: String) {
+        _inputText.value = value
+    }
+
+    fun clearChatNotice() {
+        _chatNotice.value = null
+    }
+
+    fun removeAttachedImage() {
+        _attachedImage.value = null
+    }
+
+    fun attachImageFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val bitmap = withContext(Dispatchers.IO) { decodeScaledBitmap(uri) }
+            if (bitmap != null) {
+                _attachedImage.value = bitmap
+            } else {
+                _chatNotice.value = getApplication<Application>().getString(R.string.error_photo_load)
+            }
+        }
+    }
+
+    fun startNewChat() {
+        stopChatGeneration()
+        _currentConversationId.value = null
+        _messages.value = emptyList()
+        _inputText.value = ""
+        _attachedImage.value = null
+        lastFailedPrompt = null
+        _activeTab.value = AppTab.CHAT
+    }
+
+    fun openConversation(conversationId: Long) {
+        stopChatGeneration()
+        viewModelScope.launch {
+            val loaded = repository.getMessages(conversationId).map { entity ->
+                ChatUiMessage(
+                    id = entity.id.toString(),
+                    isUser = entity.isUser,
+                    text = entity.text,
+                    hasSavedImage = entity.hasImage,
+                    createdAt = entity.createdAt,
+                )
+            }
+            _currentConversationId.value = conversationId
+            _messages.value = loaded
+            _attachedImage.value = null
+            lastFailedPrompt = null
+            _activeTab.value = AppTab.CHAT
+        }
+    }
+
+    fun deleteConversation(conversationId: Long) {
+        viewModelScope.launch {
+            repository.deleteConversation(conversationId)
+            if (_currentConversationId.value == conversationId) {
+                _currentConversationId.value = null
+                _messages.value = emptyList()
+            }
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            repository.clearAll()
+            _currentConversationId.value = null
+            _messages.value = emptyList()
+        }
+    }
+
+    fun stopChatGeneration() {
+        chatJob?.cancel()
+        chatJob = null
+        _isGeneratingChat.value = false
+        _messages.update { list ->
+            list.map { if (it.isStreaming) it.copy(isStreaming = false) else it }
+        }
+    }
+
+    fun sendStarterPrompt(prompt: String) {
+        _inputText.value = prompt
+        sendMessage()
+    }
+
+    fun retryLastMessage() {
+        val (prompt, bitmap) = lastFailedPrompt ?: return
+        _messages.update { list ->
+            val cleaned = list.dropLastWhile { it.isError || (!it.isUser && it.text.isBlank()) }
+            cleaned
+        }
+        sendMessageInternal(prompt, bitmap, appendUserBubble = false)
+    }
+
+    fun sendMessage() {
+        if (_isGeneratingChat.value) return
+        val rawText = _inputText.value.trim()
+        val image = _attachedImage.value
+        if (rawText.isEmpty() && image == null) return
+
+        val prompt = rawText.ifEmpty {
+            getApplication<Application>().getString(R.string.chat_photo_prompt_default)
+        }
+        _inputText.value = ""
+        _attachedImage.value = null
+        sendMessageInternal(prompt, image, appendUserBubble = true)
+    }
+
+    private fun sendMessageInternal(
+        prompt: String,
+        image: Bitmap?,
+        appendUserBubble: Boolean,
+    ) {
+        val app = getApplication<Application>()
+        val historySnapshot = _messages.value.filter { !it.isError && !it.isStreaming }
+        val userMsgId = UUID.randomUUID().toString()
+        val assistantMsgId = UUID.randomUUID().toString()
+
+        if (appendUserBubble) {
+            _messages.update {
+                it + ChatUiMessage(
+                    id = userMsgId,
+                    isUser = true,
+                    text = prompt,
+                    imageBitmap = image,
+                    hasSavedImage = image != null,
+                )
+            }
+        }
+        _messages.update {
+            it + ChatUiMessage(
+                id = assistantMsgId,
+                isUser = false,
+                text = "",
+                isStreaming = true,
+            )
+        }
+
+        _isGeneratingChat.value = true
+        lastFailedPrompt = prompt to image
+
+        chatJob = viewModelScope.launch {
+            try {
+                val convId = _currentConversationId.value ?: repository.createConversation(
+                    title = prompt,
+                    firstPreview = prompt,
+                ).also { _currentConversationId.value = it }
+
+                if (appendUserBubble) {
+                    repository.appendMessage(
+                        conversationId = convId,
+                        isUser = true,
+                        text = prompt,
+                        hasImage = image != null,
+                    )
+                }
+
+                val fullReply = aiService.streamChatMessage(
+                    historyMessages = historySnapshot,
+                    userPrompt = prompt,
+                    attachedBitmap = image,
+                    language = responseLanguage.value,
+                    onStreamChunk = { partialText ->
+                        _messages.update { list ->
+                            list.map { msg ->
+                                if (msg.id == assistantMsgId) {
+                                    msg.copy(text = partialText, isStreaming = true)
+                                } else {
+                                    msg
+                                }
+                            }
+                        }
+                    },
+                )
+
+                if (fullReply.isNotBlank()) {
+                    _messages.update { list ->
+                        list.map { msg ->
+                            if (msg.id == assistantMsgId) {
+                                msg.copy(text = fullReply, isStreaming = false, isError = false)
+                            } else {
+                                msg
+                            }
+                        }
+                    }
+                    repository.appendMessage(
+                        conversationId = convId,
+                        isUser = false,
+                        text = fullReply,
+                    )
+                    lastFailedPrompt = null
+                } else {
+                    showChatError(assistantMsgId, app.getString(R.string.error_empty_response))
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Chat generation timed out", e)
+                showChatError(assistantMsgId, app.getString(R.string.error_timeout))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Chat generation failed", e)
+                val friendly = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: app.getString(R.string.error_generic)
+                showChatError(assistantMsgId, friendly)
+            } finally {
+                _isGeneratingChat.value = false
+                chatJob = null
+            }
+        }
+    }
+
+    private fun showChatError(assistantMsgId: String, message: String) {
+        _messages.update { list ->
+            list.map { msg ->
+                if (msg.id == assistantMsgId) {
+                    msg.copy(text = message, isStreaming = false, isError = true)
+                } else {
+                    msg
+                }
+            }
+        }
+    }
+
+    // --- Studio Tools ---
+
+    fun openStudioTool(tool: StudioTool) {
+        studioJob?.cancel()
+        _activeStudioTool.value = tool
+        _studioState.value = StudioUiState.Idle
+    }
+
+    fun closeStudioTool() {
+        studioJob?.cancel()
+        _activeStudioTool.value = null
+        _studioState.value = StudioUiState.Idle
+    }
+
+    fun runWriter(topic: String, format: String, tone: String) {
+        if (topic.isBlank()) return
+        val prompt = """
+            Write a $format about the following topic in a $tone tone.
+            ${languageInstruction()}
+            Keep the writing natural, polished, and ready to use.
+
+            Topic / Instructions:
+            $topic
+        """.trimIndent()
+        runStudioStream(prompt)
+    }
+
+    fun runTranslator(sourceText: String, targetLanguage: String) {
+        if (sourceText.isBlank()) return
+        val prompt = """
+            Translate the following text naturally and accurately into $targetLanguage.
+            Provide:
+            1. The main natural translation
+            2. A brief tone/context note if helpful (in Bengali or matching user language)
+
+            Text to translate:
+            $sourceText
+        """.trimIndent()
+        runStudioStream(prompt)
+    }
+
+    fun runCodeHelper(query: String, programmingLanguage: String) {
+        if (query.isBlank()) return
+        val prompt = """
+            You are an expert programming mentor. Help with the following $programmingLanguage task.
+            Provide clean, runnable code in a fenced markdown code block, followed by a concise explanation.
+            ${languageInstruction()}
+
+            Task:
+            $query
+        """.trimIndent()
+        runStudioStream(prompt)
+    }
+
+    private fun runStudioStream(prompt: String) {
+        val app = getApplication<Application>()
+        studioJob?.cancel()
+        _studioState.value = StudioUiState.Loading
+        studioJob = viewModelScope.launch {
+            try {
+                val result = aiService.streamStudioPrompt(prompt) { partial ->
+                    _studioState.value = StudioUiState.StreamingText(partial)
+                }
+                if (result.isNotBlank()) {
+                    _studioState.value = StudioUiState.SuccessText(result)
+                } else {
+                    _studioState.value = StudioUiState.Error(app.getString(R.string.error_empty_response))
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Studio stream timed out", e)
+                _studioState.value = StudioUiState.Error(app.getString(R.string.error_timeout))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Studio stream failed", e)
+                _studioState.value = StudioUiState.Error(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: app.getString(R.string.error_generic),
+                )
+            }
+        }
+    }
+
+    fun runSummarizer(sourceText: String) {
+        if (sourceText.isBlank()) return
+        val app = getApplication<Application>()
+        studioJob?.cancel()
+        _studioState.value = StudioUiState.Loading
+        studioJob = viewModelScope.launch {
+            try {
+                val summary = aiService.generateSummary(sourceText, responseLanguage.value)
+                _studioState.value = StudioUiState.SuccessSummary(summary)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Summary timed out", e)
+                _studioState.value = StudioUiState.Error(app.getString(R.string.error_timeout))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Summary failed", e)
+                _studioState.value = StudioUiState.Error(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: app.getString(R.string.error_generic),
+                )
+            }
+        }
+    }
+
+    fun runQuizMaker(topic: String, difficulty: String) {
+        if (topic.isBlank()) return
+        val app = getApplication<Application>()
+        studioJob?.cancel()
+        _studioState.value = StudioUiState.Loading
+        studioJob = viewModelScope.launch {
+            try {
+                val (title, questions) = aiService.generateQuiz(topic, difficulty, responseLanguage.value)
+                _studioState.value = StudioUiState.SuccessQuiz(
+                    topicTitle = title,
+                    questions = questions,
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Quiz generation timed out", e)
+                _studioState.value = StudioUiState.Error(app.getString(R.string.error_timeout))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Quiz generation failed", e)
+                _studioState.value = StudioUiState.Error(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: app.getString(R.string.error_generic),
+                )
+            }
+        }
+    }
+
+    fun selectQuizAnswer(questionIndex: Int, optionIndex: Int) {
+        _studioState.update { current ->
+            if (current is StudioUiState.SuccessQuiz && !current.selectedAnswers.containsKey(questionIndex)) {
+                current.copy(selectedAnswers = current.selectedAnswers + (questionIndex to optionIndex))
+            } else {
+                current
+            }
+        }
+    }
+
+    private fun languageInstruction(): String = when (responseLanguage.value) {
+        ResponseLanguage.BENGALI -> "Respond in natural, polished Bengali (বাংলা)."
+        ResponseLanguage.ENGLISH -> "Respond in clear, concise English."
+        ResponseLanguage.AUTO -> "Match the language of the user's input naturally."
+    }
+
+    private fun decodeScaledBitmap(uri: Uri): Bitmap? {
+        return try {
+            val resolver = getApplication<Application>().contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            var sampleSize = 1
+            while (maxDim / sampleSize > MAX_IMAGE_DIMENSION * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = resolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return null
+
+            val ratio = minOf(
+                1f,
+                MAX_IMAGE_DIMENSION.toFloat() / maxOf(decoded.width, decoded.height).toFloat(),
+            )
+            if (ratio < 1f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * ratio).toInt().coerceAtLeast(1),
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                decoded
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to decode bitmap from URI", e)
+            null
+        }
+    }
+}

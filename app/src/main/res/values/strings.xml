@@ -1,0 +1,79 @@
+<resources>
+    <string name="app_name">Ramu Ai</string>
+    <string name="app_tagline">আপনার বুদ্ধিমান বাংলা সহকারী</string>
+
+    <!-- Navigation -->
+    <string name="tab_chat">চ্যাট</string>
+    <string name="tab_studio">স্টুডিও</string>
+    <string name="tab_history">ইতিহাস</string>
+
+    <!-- Chat -->
+    <string name="chat_welcome_title">Hi! আমি Ramu Ai। আপনাকে কিভাবে সাহায্য করতে পারি?</string>
+    <string name="chat_welcome_subtitle">যেকোনো প্রশ্ন করুন, ছবি পাঠিয়ে বিশ্লেষণ করুন, অথবা বাংলায় লেখালেখি ও শেখার কাজ সহজ করুন।</string>
+    <string name="chat_input_hint">এখানে আপনার প্রশ্ন লিখুন…</string>
+    <string name="chat_new">নতুন চ্যাট</string>
+    <string name="chat_send">পাঠান</string>
+    <string name="chat_stop">থামুন</string>
+    <string name="chat_attach_photo">ছবি যুক্ত করুন</string>
+    <string name="chat_remove_photo">ছবি সরান</string>
+    <string name="chat_voice_input">ভয়েস ইনপুট</string>
+    <string name="chat_copy">কপি করুন</string>
+    <string name="chat_copied">কপি হয়েছে</string>
+    <string name="chat_share">শেয়ার</string>
+    <string name="chat_retry">আবার চেষ্টা করুন</string>
+    <string name="chat_thinking">চিন্তা করছি…</string>
+    <string name="chat_photo_prompt_default">এই ছবিটি বিস্তারিতভাবে বিশ্লেষণ করে বাংলায় বলো।</string>
+    <string name="chat_voice_unavailable">এই ডিভাইসে ভয়েস ইনপুট পাওয়া যায়নি।</string>
+
+    <!-- Studio -->
+    <string name="studio_title">এআই স্টুডিও</string>
+    <string name="studio_subtitle">দৈনন্দিন কাজ দ্রুত করার জন্য স্মার্ট টুলস</string>
+    <string name="studio_back">ফিরে যান</string>
+    <string name="studio_generate">তৈরি করুন</string>
+    <string name="studio_result">ফলাফল</string>
+
+    <!-- Tools -->
+    <string name="tool_writer_title">লেখালেখি সহকারী</string>
+    <string name="tool_writer_desc">ইমেইল, রচনা, পোস্ট, আবেদনপত্র বা গল্প</string>
+    <string name="tool_translator_title">স্মার্ট অনুবাদক</string>
+    <string name="tool_translator_desc">বাংলা, ইংরেজি, হিন্দি ও আরবি ভাষায় সাবলীল অনুবাদ</string>
+    <string name="tool_summarizer_title">সারসংক্ষেপ তৈরি</string>
+    <string name="tool_summarizer_desc">বড় লেখা থেকে মূল পয়েন্ট ও সিদ্ধান্ত বের করুন</string>
+    <string name="tool_quiz_title">স্মার্ট কুইজ মেকার</string>
+    <string name="tool_quiz_desc">যেকোনো বিষয়ে তাৎক্ষণিক ৫টি MCQ প্রশ্ন</string>
+    <string name="tool_code_title">কোড হেল্পার</string>
+    <string name="tool_code_desc">কোড লেখা, বোঝা ও ভুল সংশোধন সহজ বাংলায়</string>
+
+    <!-- History & Settings -->
+    <string name="history_title">সংরক্ষিত চ্যাট</string>
+    <string name="history_search_hint">পুরোনো চ্যাট খুঁজুন…</string>
+    <string name="history_empty_title">এখনও কোনো চ্যাট সংরক্ষিত নেই</string>
+    <string name="history_empty_subtitle">নতুন প্রশ্ন করলে আপনার কথোপকথন এখানে স্বয়ংক্রিয়ভাবে জমা থাকবে।</string>
+    <string name="history_clear_all">সব মুছুন</string>
+    <string name="history_delete">মুছুন</string>
+    <string name="history_delete_confirm_title">চ্যাট মুছে ফেলবেন?</string>
+    <string name="history_delete_confirm_desc">এই কথোপকথনটি স্থায়ীভাবে মুছে যাবে।</string>
+    <string name="history_clear_confirm_title">সব ইতিহাস মুছবেন?</string>
+    <string name="history_clear_confirm_desc">সংরক্ষিত সব কথোপকথন স্থায়ীভাবে মুছে যাবে।</string>
+    <string name="cancel">বাতিল</string>
+    <string name="confirm_delete">মুছে ফেলুন</string>
+
+    <!-- Settings -->
+    <string name="settings_title">সেটিংস</string>
+    <string name="settings_theme">থিম</string>
+    <string name="settings_theme_system">সিস্টেম</string>
+    <string name="settings_theme_light">লাইট</string>
+    <string name="settings_theme_dark">ডার্ক</string>
+    <string name="settings_language">এআই উত্তরের ভাষা</string>
+    <string name="settings_lang_bn">বাংলা</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_lang_auto">অটো</string>
+    <string name="settings_about">Ramu Ai • আধুনিক এআই সহকারী</string>
+    <string name="settings_privacy_note">আপনার সব চ্যাট ইতিহাস এই ডিভাইসেই নিরাপদে সংরক্ষিত থাকে।</string>
+
+    <!-- Errors -->
+    <string name="error_empty_response">মডেল থেকে কোনো উত্তর পাওয়া যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="error_timeout">উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে আবার চেষ্টা করুন।</string>
+    <string name="error_generic">একটি সমস্যা হয়েছে। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।</string>
+    <string name="error_photo_load">ছবিটি লোড করা যায়নি। অন্য একটি ছবি নির্বাচন করুন।</string>
+</resources>

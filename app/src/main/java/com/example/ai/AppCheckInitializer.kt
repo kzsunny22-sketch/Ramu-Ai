@@ -23,7 +23,17 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            val app = FirebaseApp.initializeApp(context)
+            if (app == null) {
+                val appIdRes = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+                val apiKeyRes = context.resources.getIdentifier("google_api_key", "string", context.packageName)
+                val projIdRes = context.resources.getIdentifier("project_id", "string", context.packageName)
+                Log.e(
+                    TAG,
+                    "FirebaseApp.initializeApp returned null (google_app_id=$appIdRes, google_api_key=$apiKeyRes, project_id=$projIdRes)"
+                )
+                return
+            }
         }
 
         if (BuildConfig.DEBUG) {

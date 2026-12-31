@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,6 +62,7 @@ fun HistoryDrawerContent(
     themePreference: ThemePreference,
     uiLanguage: UiLanguage,
     responseLanguage: ResponseLanguage,
+    voiceWakeEnabled: Boolean,
     strings: UiStrings,
     onNewChat: () -> Unit,
     onOpenConversation: (Long) -> Unit,
@@ -69,6 +71,7 @@ fun HistoryDrawerContent(
     onThemeChange: (ThemePreference) -> Unit,
     onUiLanguageChange: (UiLanguage) -> Unit,
     onResponseLanguageChange: (ResponseLanguage) -> Unit,
+    onVoiceWakeToggle: (Boolean) -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
@@ -250,6 +253,36 @@ fun HistoryDrawerContent(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(modifier = Modifier.height(10.dp))
+
+            // Hands-free "Ramu Ai" voice wake toggle
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (strings.isBengali) "ভয়েস ওয়েক: \"Ramu Ai\"" else "Voice wake: \"Ramu Ai\"",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (strings.isBengali) {
+                            "যেকোনো ট্যাবে \"Ramu Ai\" বললে উত্তর দেবে"
+                        } else {
+                            "Say \"Ramu Ai\" on any tab to ask"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = voiceWakeEnabled,
+                    onCheckedChange = onVoiceWakeToggle,
+                    modifier = Modifier.testTag("drawer_voice_wake_switch"),
+                )
+            }
 
             // Compact Settings inside drawer
             Text(

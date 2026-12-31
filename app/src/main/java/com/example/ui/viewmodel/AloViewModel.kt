@@ -13,6 +13,7 @@ import com.example.data.AloDatabase
 import com.example.data.ChatRepository
 import com.example.data.ConversationEntity
 import com.example.data.PreferencesStore
+import com.example.ui.components.QuickVoiceUiState
 import com.example.ui.model.AppTab
 import com.example.ui.model.ChatUiMessage
 import com.example.ui.model.GameType
@@ -70,6 +71,10 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
     val themePreference: StateFlow<ThemePreference> = prefs.themePreference
     val uiLanguage: StateFlow<UiLanguage> = prefs.uiLanguage
     val responseLanguage: StateFlow<ResponseLanguage> = prefs.responseLanguage
+    val voiceWakeEnabled: StateFlow<Boolean> = prefs.voiceWakeEnabled
+
+    private val _quickVoiceState = MutableStateFlow(QuickVoiceUiState())
+    val quickVoiceState: StateFlow<QuickVoiceUiState> = _quickVoiceState.asStateFlow()
 
     val savedConversations: StateFlow<List<ConversationEntity>> = repository.conversations
         .stateIn(
@@ -107,7 +112,9 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
 
     private var chatJob: Job? = null
     private var studioJob: Job? = null
+    private var quickVoiceJob: Job? = null
     private var lastFailedPrompt: Pair<String, Bitmap?>? = null
+    private var lastStreamingAssistantId: String? = null
 
     fun selectTab(tab: AppTab) {
         _activeTab.value = tab
@@ -131,6 +138,127 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setResponseLanguage(language: ResponseLanguage) {
         prefs.setResponseLanguage(language)
+    }
+
+    fun setVoiceWakeEnabled(enabled: Boolean) {
+        prefs.setVoiceWakeEnabled(enabled)
+    }
+
+    fun showQuickVoiceListening() {
+        quickVoiceJob?.cancel()
+        _quickVoiceState.value = QuickVoiceUiState(
+            visible = true,
+            isListeningQuestion = true,
+        )
+    }
+
+    fun setQuickVoiceSpeaking(speaking: Boolean) {
+        _quickVoiceState.update { it.copy(isSpeaking = speaking) }
+    }
+
+    fun dismissQuickVoice() {
+        quickVoiceJob?.cancel()
+        _quickVoiceState.value = QuickVoiceUiState(visible = false)
+    }
+
+    fun openQuickVoiceInChat() {
+        val convId = _quickVoiceState.value.savedConversationId
+        dismissQuickVoice()
+        if (convId != null) {
+            openConversation(convId)
+        } else {
+            _activeTab.value = AppTab.CHAT
+        }
+    }
+
+    fun askQuickVoice(
+        query: String,
+        onSpeakReply: (String) -> Unit,
+    ) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        maybeAutoSwitchUiLanguage(trimmed)
+        val strings = uiStringsFor(uiLanguage.value)
+        quickVoiceJob?.cancel()
+        _quickVoiceState.value = QuickVoiceUiState(
+            visible = true,
+            isListeningQuestion = false,
+            isGenerating = true,
+            transcript = trimmed,
+        )
+
+        quickVoiceJob = viewModelScope.launch {
+            try {
+                val convIdDeferred = async(Dispatchers.IO) {
+                    val labelPrefix = if (strings.isBengali) "ভয়েস · " else "Voice · "
+                    val convId = repository.createConversation(
+                        title = "$labelPrefix$trimmed",
+                        firstPreview = trimmed,
+                    )
+                    repository.appendMessage(
+                        conversationId = convId,
+                        isUser = true,
+                        text = trimmed,
+                    )
+                    convId
+                }
+
+                var lastEmitMs = 0L
+                val fullReply = aiService.streamChatMessage(
+                    historyMessages = emptyList(),
+                    userPrompt = trimmed,
+                    attachedBitmap = null,
+                    language = responseLanguage.value,
+                    onStreamChunk = { partial ->
+                        val now = System.currentTimeMillis()
+                        if (lastEmitMs == 0L || now - lastEmitMs >= STREAM_UI_THROTTLE_MS) {
+                            lastEmitMs = now
+                            _quickVoiceState.update { it.copy(reply = partial, isGenerating = true) }
+                        }
+                    },
+                )
+
+                val convId = convIdDeferred.await()
+                if (fullReply.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        repository.appendMessage(
+                            conversationId = convId,
+                            isUser = false,
+                            text = fullReply,
+                        )
+                    }
+                    _quickVoiceState.update {
+                        it.copy(
+                            reply = fullReply,
+                            isGenerating = false,
+                            savedConversationId = convId,
+                        )
+                    }
+                    onSpeakReply(fullReply)
+                } else {
+                    _quickVoiceState.update {
+                        it.copy(
+                            isGenerating = false,
+                            error = strings.errorEmpty,
+                            savedConversationId = convId,
+                        )
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Quick voice timed out", e)
+                _quickVoiceState.update { it.copy(isGenerating = false, error = strings.errorTimeout) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Quick voice failed", e)
+                _quickVoiceState.update {
+                    it.copy(
+                        isGenerating = false,
+                        error = e.localizedMessage?.takeIf { m -> m.isNotBlank() } ?: strings.errorGeneric,
+                    )
+                }
+            }
+        }
     }
 
     fun updateInputText(value: String) {
@@ -205,11 +333,28 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopChatGeneration() {
+        val partialToSave = lastStreamingAssistantId?.let { id ->
+            _messages.value.firstOrNull { it.id == id && !it.isUser && it.text.isNotBlank() && !it.isError }?.text
+        }
+        val activeConvId = _currentConversationId.value
         chatJob?.cancel()
         chatJob = null
+        lastStreamingAssistantId = null
         _isGeneratingChat.value = false
         _messages.update { list ->
             list.map { if (it.isStreaming) it.copy(isStreaming = false) else it }
+        }
+        // Save stopped partial replies too so no chat content is ever lost.
+        if (!partialToSave.isNullOrBlank() && activeConvId != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    repository.appendMessage(
+                        conversationId = activeConvId,
+                        isUser = false,
+                        text = partialToSave,
+                    )
+                }
+            }
         }
     }
 
@@ -324,6 +469,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
 
         _isGeneratingChat.value = true
         lastFailedPrompt = prompt to image
+        lastStreamingAssistantId = assistantMsgId
 
         chatJob = viewModelScope.launch {
             try {
@@ -404,6 +550,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                 showChatError(assistantMsgId, friendly)
             } finally {
                 _isGeneratingChat.value = false
+                lastStreamingAssistantId = null
                 chatJob = null
             }
         }
@@ -435,6 +582,20 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
         _studioState.value = StudioUiState.Idle
     }
 
+    private fun saveStudioEntryToHistory(label: String, userText: String, assistantText: String) {
+        if (userText.isBlank() || assistantText.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val convId = repository.createConversation(
+                    title = "Studio · $label: $userText",
+                    firstPreview = userText,
+                )
+                repository.appendMessage(conversationId = convId, isUser = true, text = userText)
+                repository.appendMessage(conversationId = convId, isUser = false, text = assistantText)
+            }
+        }
+    }
+
     fun runWriter(topic: String, format: String, tone: String) {
         if (topic.isBlank()) return
         val prompt = """
@@ -445,7 +606,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             Topic / Instructions:
             $topic
         """.trimIndent()
-        runStudioStream(prompt)
+        runStudioStream(prompt, historyLabel = format, historyUserText = topic)
     }
 
     fun runTranslator(sourceText: String, targetLanguage: String) {
@@ -459,7 +620,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             Text to translate:
             $sourceText
         """.trimIndent()
-        runStudioStream(prompt)
+        runStudioStream(prompt, historyLabel = "Translate → $targetLanguage", historyUserText = sourceText)
     }
 
     fun runCodeHelper(query: String, programmingLanguage: String) {
@@ -472,10 +633,10 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             Task:
             $query
         """.trimIndent()
-        runStudioStream(prompt)
+        runStudioStream(prompt, historyLabel = "Code ($programmingLanguage)", historyUserText = query)
     }
 
-    private fun runStudioStream(prompt: String) {
+    private fun runStudioStream(prompt: String, historyLabel: String, historyUserText: String) {
         val strings = uiStringsFor(uiLanguage.value)
         studioJob?.cancel()
         _studioState.value = StudioUiState.Loading
@@ -486,6 +647,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (result.isNotBlank()) {
                     _studioState.value = StudioUiState.SuccessText(result)
+                    saveStudioEntryToHistory(historyLabel, historyUserText, result)
                 } else {
                     _studioState.value = StudioUiState.Error(strings.errorEmpty)
                 }
@@ -512,6 +674,14 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val summary = aiService.generateSummary(sourceText, responseLanguage.value)
                 _studioState.value = StudioUiState.SuccessSummary(summary)
+                val formatted = buildString {
+                    append("**${summary.title}**\n\n${summary.overview}")
+                    if (summary.keyPoints.isNotEmpty()) {
+                        append("\n\n")
+                        summary.keyPoints.forEach { append("- $it\n") }
+                    }
+                }
+                saveStudioEntryToHistory("Summary", sourceText, formatted)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Summary timed out", e)
                 _studioState.value = StudioUiState.Error(strings.errorTimeout)
@@ -538,6 +708,15 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                     topicTitle = title,
                     questions = questions,
                 )
+                val formatted = buildString {
+                    append("**$title**\n\n")
+                    questions.forEachIndexed { idx, q ->
+                        append("${idx + 1}. ${q.question}\n")
+                        val ans = q.options.getOrNull(q.correctIndex).orEmpty()
+                        if (ans.isNotBlank()) append("   - Answer: $ans\n")
+                    }
+                }
+                saveStudioEntryToHistory("Quiz", "$topic ($difficulty)", formatted)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Quiz generation timed out", e)
                 _studioState.value = StudioUiState.Error(strings.errorTimeout)

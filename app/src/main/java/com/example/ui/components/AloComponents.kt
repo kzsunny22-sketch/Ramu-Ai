@@ -60,8 +60,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
+import com.example.ai.readLocalDebugAppCheckToken
 import com.example.ui.model.ChatUiMessage
+import com.example.ui.model.UiLanguage
+import com.example.ui.model.UiStrings
+import com.example.ui.model.uiStringsFor
 import kotlinx.coroutines.delay
 
 @Composable
@@ -90,6 +95,7 @@ fun AloAvatar(
 @Composable
 fun MessageBubble(
     message: ChatUiMessage,
+    strings: UiStrings = uiStringsFor(UiLanguage.ENGLISH),
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -125,7 +131,7 @@ fun MessageBubble(
                     if (message.imageBitmap != null) {
                         Image(
                             bitmap = message.imageBitmap.asImageBitmap(),
-                            contentDescription = stringResource(R.string.chat_attach_photo),
+                            contentDescription = strings.attachPhoto,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -140,12 +146,12 @@ fun MessageBubble(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Image,
-                                contentDescription = stringResource(R.string.chat_attach_photo),
+                                contentDescription = strings.attachPhoto,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "সংযুক্ত ছবি",
+                                text = strings.photoAttachedLabel,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
@@ -207,6 +213,38 @@ fun MessageBubble(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
+                            if (BuildConfig.DEBUG && message.text.contains("app check", ignoreCase = true)) {
+                                val debugToken = remember(message.id, message.text) {
+                                    readLocalDebugAppCheckToken(context)
+                                }
+                                if (!debugToken.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "ফোনে সরাসরি চালানোর জন্য এই ডিভাইসের Debug Token কপি করে Firebase Console → App Check → Manage debug tokens-এ যোগ করুন।",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(debugToken))
+                                            copied = true
+                                        },
+                                        colors = ButtonDefaults.textButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error,
+                                        ),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (copied) "টোকেন কপি হয়েছে!" else "Debug Token কপি করুন",
+                                        )
+                                    }
+                                }
+                            }
                             if (onRetry != null) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 TextButton(
@@ -221,11 +259,11 @@ fun MessageBubble(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.chat_retry))
+                                    Text(strings.retry)
                                 }
                             }
                         } else if (message.isStreaming && message.text.isBlank()) {
-                            TypingPulseIndicator()
+                            TypingPulseIndicator(strings = strings)
                         } else {
                             MarkdownText(
                                 markdown = message.text,
@@ -248,7 +286,7 @@ fun MessageBubble(
                         ) {
                             Icon(
                                 imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = stringResource(if (copied) R.string.chat_copied else R.string.chat_copy),
+                                contentDescription = if (copied) strings.copied else strings.copy,
                                 tint = if (copied) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -263,12 +301,12 @@ fun MessageBubble(
                                     putExtra(Intent.EXTRA_TEXT, message.text)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, context.getString(R.string.chat_share)))
+                                context.startActivity(Intent.createChooser(sendIntent, strings.share))
                             },
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
-                                contentDescription = stringResource(R.string.chat_share),
+                                contentDescription = strings.share,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -281,7 +319,10 @@ fun MessageBubble(
 }
 
 @Composable
-fun TypingPulseIndicator(modifier: Modifier = Modifier) {
+fun TypingPulseIndicator(
+    strings: UiStrings = uiStringsFor(UiLanguage.ENGLISH),
+    modifier: Modifier = Modifier,
+) {
     val transition = rememberInfiniteTransition(label = "typing_pulse")
     val alpha1 by transition.animateFloat(
         initialValue = 0.25f,
@@ -308,7 +349,7 @@ fun TypingPulseIndicator(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = stringResource(R.string.chat_thinking),
+            text = strings.thinking,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -384,6 +425,7 @@ fun StarterSuggestionCard(
 @Composable
 fun ErrorBanner(
     message: String,
+    strings: UiStrings = uiStringsFor(UiLanguage.ENGLISH),
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -413,7 +455,7 @@ fun ErrorBanner(
             if (onRetry != null) {
                 TextButton(onClick = onRetry) {
                     Text(
-                        text = stringResource(R.string.chat_retry),
+                        text = strings.retry,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }

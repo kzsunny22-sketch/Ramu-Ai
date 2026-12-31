@@ -9,15 +9,16 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,29 +60,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import com.example.R
 import com.example.ui.components.AloAvatar
 import com.example.ui.components.MessageBubble
-import com.example.ui.components.StarterSuggestionCard
 import com.example.ui.model.ChatUiMessage
+import com.example.ui.model.UiStrings
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen(
@@ -90,6 +89,8 @@ fun ChatScreen(
     attachedImage: Bitmap?,
     isGenerating: Boolean,
     noticeMessage: String?,
+    strings: UiStrings,
+    onOpenDrawer: () -> Unit,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -101,7 +102,6 @@ fun ChatScreen(
     onNoticeShown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -137,7 +137,11 @@ fun ChatScreen(
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            if (isGenerating) {
+                listState.scrollToItem(messages.lastIndex)
+            } else {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
         }
     }
 
@@ -145,18 +149,12 @@ fun ChatScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.background,
-                            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
-                            MaterialTheme.colorScheme.background,
-                        ),
-                    ),
-                ),
+                .background(MaterialTheme.colorScheme.background),
         ) {
-            ChatHeaderBar(
+            GeminiStyleTopBar(
+                strings = strings,
                 hasMessages = messages.isNotEmpty(),
+                onOpenDrawer = onOpenDrawer,
                 onNewChat = onNewChat,
             )
 
@@ -164,10 +162,11 @@ fun ChatScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter,
+                contentAlignment = Alignment.Center,
             ) {
                 if (messages.isEmpty()) {
-                    ChatWelcomeState(
+                    GeminiWelcomeView(
+                        strings = strings,
                         onStarterClick = onStarterClick,
                         onPickPhoto = {
                             photoPickerLauncher.launch(
@@ -181,8 +180,8 @@ fun ChatScreen(
                 } else {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .widthIn(max = 720.dp),
@@ -194,6 +193,7 @@ fun ChatScreen(
                             val isLastError = msg.isError && index == messages.lastIndex
                             MessageBubble(
                                 message = msg,
+                                strings = strings,
                                 onRetry = if (isLastError) onRetry else null,
                             )
                         }
@@ -201,10 +201,11 @@ fun ChatScreen(
                 }
             }
 
-            ChatComposerBar(
+            GeminiComposerBar(
                 inputText = inputText,
                 attachedImage = attachedImage,
                 isGenerating = isGenerating,
+                strings = strings,
                 onInputChange = onInputChange,
                 onSend = onSend,
                 onStop = onStop,
@@ -220,16 +221,17 @@ fun ChatScreen(
                             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
                         )
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.chat_input_hint))
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE,
+                            if (strings.isBengali) "bn-BD" else "en-US",
+                        )
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, strings.inputHint)
                     }
                     try {
                         voiceLauncher.launch(intent)
                     } catch (_: Exception) {
                         scope.launch {
-                            snackbarHostState.showSnackbar(
-                                context.getString(R.string.chat_voice_unavailable),
-                            )
+                            snackbarHostState.showSnackbar(strings.voiceUnavailable)
                         }
                     }
                 },
@@ -244,164 +246,250 @@ fun ChatScreen(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 84.dp),
+                .padding(bottom = 86.dp),
         )
     }
 }
 
 @Composable
-private fun ChatHeaderBar(
+private fun GeminiStyleTopBar(
+    strings: UiStrings,
     hasMessages: Boolean,
+    onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
-        tonalElevation = 0.dp,
+    val lineColor = MaterialTheme.colorScheme.onBackground
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 6.dp),
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AloAvatar(size = 38.dp)
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.app_tagline),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (hasMessages) {
-                    IconButton(
-                        onClick = onNewChat,
-                        modifier = Modifier.testTag("new_chat_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AddComment,
-                            contentDescription = stringResource(R.string.chat_new),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+        // Left Gemini-style two-line (=) history/menu button
+        IconButton(
+            onClick = onOpenDrawer,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .testTag("drawer_menu_button"),
+        ) {
+            Canvas(modifier = Modifier.size(22.dp)) {
+                val stroke = 2.4.dp.toPx()
+                val topY = size.height * 0.34f
+                val bottomY = size.height * 0.66f
+                drawLine(
+                    color = lineColor,
+                    start = Offset(x = size.width * 0.08f, y = topY),
+                    end = Offset(x = size.width * 0.92f, y = topY),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = lineColor,
+                    start = Offset(x = size.width * 0.08f, y = bottomY),
+                    end = Offset(x = size.width * 0.68f, y = bottomY),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
+        }
+
+        // Centered brand wordmark
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            AloAvatar(size = 26.dp)
+            Text(
+                text = "Ramu Ai",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+        }
+
+        // Right new chat action
+        if (hasMessages) {
+            IconButton(
+                onClick = onNewChat,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .testTag("new_chat_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AddComment,
+                    contentDescription = strings.newChat,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ChatWelcomeState(
+private fun GeminiWelcomeView(
+    strings: UiStrings,
     onStarterClick: (String) -> Unit,
     onPickPhoto: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_alo_hero)
-    } else {
-        null
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val accentBrush = remember(primary, secondary) {
+        Brush.linearGradient(colors = listOf(primary, secondary))
     }
 
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth(),
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(accentBrush)
+                .padding(3.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            AsyncImage(
-                model = R.drawable.img_alo_hero,
-                contentDescription = stringResource(R.string.app_name),
-                placeholder = previewPainter,
-                error = previewPainter,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
-            )
+            AloAvatar(size = 66.dp)
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
+        // Exact greeting preserved as requested by the user
         Text(
-            text = stringResource(R.string.chat_welcome_title),
-            style = MaterialTheme.typography.headlineMedium,
+            text = strings.welcomeTitle,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(8.dp))
+
+        Spacer(modifier = Modifier.height(10.dp))
+
         Text(
-            text = stringResource(R.string.chat_welcome_subtitle),
+            text = strings.welcomeSubtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 6.dp),
         )
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            StarterSuggestionCard(
-                icon = Icons.Outlined.AutoStories,
-                title = "একটি সুন্দর বাংলা কবিতা লিখো",
-                subtitle = "বর্ষা ও নস্টালজিয়া নিয়ে ছোট্ট কবিতা",
-                onClick = { onStarterClick("বর্ষার বিকাল ও নস্টালজিয়া নিয়ে একটি সুন্দর ছোট বাংলা কবিতা লিখে দাও।") },
-                modifier = Modifier.testTag("starter_poem_card"),
-            )
-            StarterSuggestionCard(
-                icon = Icons.Outlined.Code,
-                title = "বাংলায় কোডিং শেখার রোডম্যাপ",
-                subtitle = "নতুনদের জন্য ধাপে ধাপে গাইড",
-                onClick = { onStarterClick("একদম নতুনদের জন্য বাংলায় কোডিং ও অ্যাপ ডেভেলপমেন্ট শেখার একটি সহজ রোডম্যাপ দাও।") },
-                modifier = Modifier.testTag("starter_code_card"),
-            )
-            StarterSuggestionCard(
-                icon = Icons.Outlined.RestaurantMenu,
-                title = "সহজ ও হেলদি ডিনার আইডিয়া",
-                subtitle = "৩০ মিনিটে বানানো যাবে এমন খাবার",
-                onClick = { onStarterClick("মাত্র ৩০ মিনিটে ঘরে থাকা উপকরণ দিয়ে তৈরি করা যায় এমন ৩টি হেলদি ডিনারের রেসিপি দাও।") },
-                modifier = Modifier.testTag("starter_recipe_card"),
-            )
-            StarterSuggestionCard(
-                icon = Icons.Outlined.Image,
-                title = "ছবি দিয়ে প্রশ্ন করুন",
-                subtitle = "গ্যালারি থেকে ছবি বেছে বিশ্লেষণ নিন",
-                onClick = onPickPhoto,
-                modifier = Modifier.testTag("starter_photo_card"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GeminiSuggestionChip(
+                    icon = Icons.Outlined.AutoStories,
+                    title = strings.starter1Title,
+                    subtitle = strings.starter1Sub,
+                    onClick = { onStarterClick(strings.starter1Prompt) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("starter_poem_card"),
+                )
+                GeminiSuggestionChip(
+                    icon = Icons.Outlined.Code,
+                    title = strings.starter2Title,
+                    subtitle = strings.starter2Sub,
+                    onClick = { onStarterClick(strings.starter2Prompt) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("starter_code_card"),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GeminiSuggestionChip(
+                    icon = Icons.Outlined.RestaurantMenu,
+                    title = strings.starter3Title,
+                    subtitle = strings.starter3Sub,
+                    onClick = { onStarterClick(strings.starter3Prompt) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("starter_recipe_card"),
+                )
+                GeminiSuggestionChip(
+                    icon = Icons.Outlined.Image,
+                    title = strings.starter4Title,
+                    subtitle = strings.starter4Sub,
+                    onClick = onPickPhoto,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("starter_photo_card"),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ChatComposerBar(
+private fun GeminiSuggestionChip(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier
+            .height(114.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeminiComposerBar(
     inputText: String,
     attachedImage: Bitmap?,
     isGenerating: Boolean,
+    strings: UiStrings,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -413,22 +501,18 @@ private fun ChatComposerBar(
     val canSend = inputText.isNotBlank() || attachedImage != null
 
     Column(
-        modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         AnimatedVisibility(visible = attachedImage != null) {
             if (attachedImage != null) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 6.dp, bottom = 8.dp),
-                ) {
+                Box(modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)) {
                     Image(
                         bitmap = attachedImage.asImageBitmap(),
-                        contentDescription = stringResource(R.string.chat_attach_photo),
+                        contentDescription = strings.attachPhoto,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(RoundedCornerShape(14.dp)),
+                            .clip(RoundedCornerShape(16.dp)),
                     )
                     IconButton(
                         onClick = onRemoveImage,
@@ -445,7 +529,7 @@ private fun ChatComposerBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.chat_remove_photo),
+                                contentDescription = strings.removePhoto,
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp),
                             )
@@ -456,17 +540,16 @@ private fun ChatComposerBar(
         }
 
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 2.dp,
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 verticalAlignment = Alignment.Bottom,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             ) {
                 IconButton(
                     onClick = onAttachPhoto,
@@ -474,7 +557,7 @@ private fun ChatComposerBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Image,
-                        contentDescription = stringResource(R.string.chat_attach_photo),
+                        contentDescription = strings.attachPhoto,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -484,7 +567,7 @@ private fun ChatComposerBar(
                     onValueChange = onInputChange,
                     placeholder = {
                         Text(
-                            text = stringResource(R.string.chat_input_hint),
+                            text = strings.inputHint,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -492,7 +575,7 @@ private fun ChatComposerBar(
                         )
                     },
                     textStyle = MaterialTheme.typography.bodyLarge,
-                    maxLines = 4,
+                    maxLines = 5,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { if (canSend && !isGenerating) onSend() }),
                     colors = TextFieldDefaults.colors(
@@ -515,7 +598,7 @@ private fun ChatComposerBar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Mic,
-                            contentDescription = stringResource(R.string.chat_voice_input),
+                            contentDescription = strings.voiceInput,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -534,7 +617,7 @@ private fun ChatComposerBar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Stop,
-                            contentDescription = stringResource(R.string.chat_stop),
+                            contentDescription = strings.stop,
                         )
                     }
                 } else {
@@ -544,8 +627,8 @@ private fun ChatComposerBar(
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                         ),
                         modifier = Modifier
                             .padding(end = 2.dp)
@@ -553,7 +636,7 @@ private fun ChatComposerBar(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = stringResource(R.string.chat_send),
+                            contentDescription = strings.send,
                         )
                     }
                 }

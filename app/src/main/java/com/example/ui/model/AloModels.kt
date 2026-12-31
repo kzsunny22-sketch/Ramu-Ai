@@ -5,7 +5,15 @@ import android.graphics.Bitmap
 enum class AppTab {
     CHAT,
     STUDIO,
-    HISTORY,
+    GAMES,
+}
+
+enum class GameType {
+    CHESS,
+    TIC_TAC_TOE,
+    CONNECT_FOUR,
+    SLIDING_PUZZLE,
+    MEMORY_MATCH,
 }
 
 enum class ThemePreference {

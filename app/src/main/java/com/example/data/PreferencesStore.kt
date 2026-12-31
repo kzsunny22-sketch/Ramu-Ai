@@ -3,19 +3,24 @@ package com.example.data
 import android.content.Context
 import com.example.ui.model.ResponseLanguage
 import com.example.ui.model.ThemePreference
+import com.example.ui.model.UiLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private const val PREFS_NAME = "alo_ai_preferences"
 private const val KEY_THEME = "theme_preference"
-private const val KEY_LANGUAGE = "response_language"
+private const val KEY_LANGUAGE = "response_language_v2"
+private const val KEY_UI_LANGUAGE = "ui_language_v2"
 
 class PreferencesStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _themePreference = MutableStateFlow(readTheme())
     val themePreference: StateFlow<ThemePreference> = _themePreference.asStateFlow()
+
+    private val _uiLanguage = MutableStateFlow(readUiLanguage())
+    val uiLanguage: StateFlow<UiLanguage> = _uiLanguage.asStateFlow()
 
     private val _responseLanguage = MutableStateFlow(readLanguage())
     val responseLanguage: StateFlow<ResponseLanguage> = _responseLanguage.asStateFlow()
@@ -25,14 +30,24 @@ class PreferencesStore(context: Context) {
         return ThemePreference.entries.firstOrNull { it.name == stored } ?: ThemePreference.SYSTEM
     }
 
+    private fun readUiLanguage(): UiLanguage {
+        val stored = prefs.getString(KEY_UI_LANGUAGE, UiLanguage.ENGLISH.name)
+        return UiLanguage.entries.firstOrNull { it.name == stored } ?: UiLanguage.ENGLISH
+    }
+
     private fun readLanguage(): ResponseLanguage {
-        val stored = prefs.getString(KEY_LANGUAGE, ResponseLanguage.BENGALI.name)
-        return ResponseLanguage.entries.firstOrNull { it.name == stored } ?: ResponseLanguage.BENGALI
+        val stored = prefs.getString(KEY_LANGUAGE, ResponseLanguage.AUTO.name)
+        return ResponseLanguage.entries.firstOrNull { it.name == stored } ?: ResponseLanguage.AUTO
     }
 
     fun setThemePreference(preference: ThemePreference) {
         prefs.edit().putString(KEY_THEME, preference.name).apply()
         _themePreference.value = preference
+    }
+
+    fun setUiLanguage(language: UiLanguage) {
+        prefs.edit().putString(KEY_UI_LANGUAGE, language.name).apply()
+        _uiLanguage.value = language
     }
 
     fun setResponseLanguage(language: ResponseLanguage) {

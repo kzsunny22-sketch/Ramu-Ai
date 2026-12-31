@@ -76,11 +76,13 @@ import com.example.ui.components.TypingPulseIndicator
 import com.example.ui.model.StudioTool
 import com.example.ui.model.StudioUiState
 import com.example.ui.model.SummaryResult
+import com.example.ui.model.UiStrings
 
 @Composable
 fun StudioScreen(
     activeTool: StudioTool?,
     studioState: StudioUiState,
+    strings: UiStrings,
     onOpenTool: (StudioTool) -> Unit,
     onCloseTool: () -> Unit,
     onRunWriter: (topic: String, format: String, tone: String) -> Unit,
@@ -96,6 +98,7 @@ fun StudioScreen(
         StudioToolDetailScreen(
             tool = activeTool,
             state = studioState,
+            strings = strings,
             onBack = onCloseTool,
             onRunWriter = onRunWriter,
             onRunTranslator = onRunTranslator,
@@ -107,6 +110,7 @@ fun StudioScreen(
         )
     } else {
         StudioHubScreen(
+            strings = strings,
             onOpenTool = onOpenTool,
             modifier = modifier,
         )
@@ -115,6 +119,7 @@ fun StudioScreen(
 
 @Composable
 private fun StudioHubScreen(
+    strings: UiStrings,
     onOpenTool: (StudioTool) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -138,13 +143,13 @@ private fun StudioHubScreen(
         ) {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(
-                    text = stringResource(R.string.studio_title),
+                    text = strings.studioTitle,
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stringResource(R.string.studio_subtitle),
+                    text = strings.studioSubtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -158,7 +163,7 @@ private fun StudioHubScreen(
             ) {
                 AsyncImage(
                     model = R.drawable.img_studio_banner,
-                    contentDescription = stringResource(R.string.studio_title),
+                    contentDescription = strings.studioTitle,
                     placeholder = previewPainter,
                     error = previewPainter,
                     contentScale = ContentScale.Crop,
@@ -170,8 +175,8 @@ private fun StudioHubScreen(
 
             StudioToolCard(
                 icon = Icons.Outlined.EditNote,
-                title = stringResource(R.string.tool_writer_title),
-                description = stringResource(R.string.tool_writer_desc),
+                title = strings.writerTitle,
+                description = strings.writerDesc,
                 accentBg = MaterialTheme.colorScheme.primaryContainer,
                 accentFg = MaterialTheme.colorScheme.primary,
                 onClick = { onOpenTool(StudioTool.WRITER) },
@@ -179,8 +184,8 @@ private fun StudioHubScreen(
             )
             StudioToolCard(
                 icon = Icons.Outlined.Translate,
-                title = stringResource(R.string.tool_translator_title),
-                description = stringResource(R.string.tool_translator_desc),
+                title = strings.translatorTitle,
+                description = strings.translatorDesc,
                 accentBg = MaterialTheme.colorScheme.secondaryContainer,
                 accentFg = MaterialTheme.colorScheme.secondary,
                 onClick = { onOpenTool(StudioTool.TRANSLATOR) },
@@ -188,8 +193,8 @@ private fun StudioHubScreen(
             )
             StudioToolCard(
                 icon = Icons.Outlined.Summarize,
-                title = stringResource(R.string.tool_summarizer_title),
-                description = stringResource(R.string.tool_summarizer_desc),
+                title = strings.summarizerTitle,
+                description = strings.summarizerDesc,
                 accentBg = MaterialTheme.colorScheme.tertiaryContainer,
                 accentFg = MaterialTheme.colorScheme.tertiary,
                 onClick = { onOpenTool(StudioTool.SUMMARIZER) },
@@ -197,8 +202,8 @@ private fun StudioHubScreen(
             )
             StudioToolCard(
                 icon = Icons.Outlined.Quiz,
-                title = stringResource(R.string.tool_quiz_title),
-                description = stringResource(R.string.tool_quiz_desc),
+                title = strings.quizTitle,
+                description = strings.quizDesc,
                 accentBg = MaterialTheme.colorScheme.primaryContainer,
                 accentFg = MaterialTheme.colorScheme.primary,
                 onClick = { onOpenTool(StudioTool.QUIZ) },
@@ -206,8 +211,8 @@ private fun StudioHubScreen(
             )
             StudioToolCard(
                 icon = Icons.Outlined.Code,
-                title = stringResource(R.string.tool_code_title),
-                description = stringResource(R.string.tool_code_desc),
+                title = strings.codeTitle,
+                description = strings.codeDesc,
                 accentBg = MaterialTheme.colorScheme.secondaryContainer,
                 accentFg = MaterialTheme.colorScheme.secondary,
                 onClick = { onOpenTool(StudioTool.CODE_HELPER) },
@@ -288,6 +293,7 @@ private fun StudioToolCard(
 private fun StudioToolDetailScreen(
     tool: StudioTool,
     state: StudioUiState,
+    strings: UiStrings,
     onBack: () -> Unit,
     onRunWriter: (String, String, String) -> Unit,
     onRunTranslator: (String, String) -> Unit,
@@ -297,30 +303,31 @@ private fun StudioToolDetailScreen(
     onSelectQuizAnswer: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val bn = strings.isBengali
     val toolTitle = when (tool) {
-        StudioTool.WRITER -> stringResource(R.string.tool_writer_title)
-        StudioTool.TRANSLATOR -> stringResource(R.string.tool_translator_title)
-        StudioTool.SUMMARIZER -> stringResource(R.string.tool_summarizer_title)
-        StudioTool.QUIZ -> stringResource(R.string.tool_quiz_title)
-        StudioTool.CODE_HELPER -> stringResource(R.string.tool_code_title)
+        StudioTool.WRITER -> strings.writerTitle
+        StudioTool.TRANSLATOR -> strings.translatorTitle
+        StudioTool.SUMMARIZER -> strings.summarizerTitle
+        StudioTool.QUIZ -> strings.quizTitle
+        StudioTool.CODE_HELPER -> strings.codeTitle
     }
 
     var textInput by remember(tool) { mutableStateOf("") }
-    var selectedOption1 by remember(tool) {
+    var selectedOption1 by remember(tool, bn) {
         mutableStateOf(
             when (tool) {
-                StudioTool.WRITER -> "ইমেইল"
+                StudioTool.WRITER -> if (bn) "ইমেইল" else "Email"
                 StudioTool.TRANSLATOR -> "English"
-                StudioTool.QUIZ -> "সহজ"
+                StudioTool.QUIZ -> if (bn) "সহজ" else "Easy"
                 StudioTool.CODE_HELPER -> "Kotlin"
                 StudioTool.SUMMARIZER -> ""
             },
         )
     }
-    var selectedOption2 by remember(tool) {
+    var selectedOption2 by remember(tool, bn) {
         mutableStateOf(
             when (tool) {
-                StudioTool.WRITER -> "পেশাদার"
+                StudioTool.WRITER -> if (bn) "পেশাদার" else "Professional"
                 else -> ""
             },
         )
@@ -351,7 +358,7 @@ private fun StudioToolDetailScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.studio_back),
+                    contentDescription = strings.back,
                 )
             }
             Text(
@@ -386,21 +393,29 @@ private fun StudioToolDetailScreen(
                 when (tool) {
                     StudioTool.WRITER -> {
                         ChipRow(
-                            label = "ধরন",
-                            options = listOf("ইমেইল", "সোশ্যাল পোস্ট", "আবেদনপত্র", "গল্প", "রচনা"),
+                            label = if (bn) "ধরন" else "Format",
+                            options = if (bn) {
+                                listOf("ইমেইল", "সোশ্যাল পোস্ট", "আবেদনপত্র", "গল্প", "রচনা")
+                            } else {
+                                listOf("Email", "Social Post", "Application", "Story", "Essay")
+                            },
                             selected = selectedOption1,
                             onSelect = { selectedOption1 = it },
                         )
                         ChipRow(
-                            label = "স্বর (Tone)",
-                            options = listOf("পেশাদার", "বন্ধুভাবাপন্ন", "সৃজনশীল", "সংক্ষিপ্ত"),
+                            label = if (bn) "স্বর (Tone)" else "Tone",
+                            options = if (bn) {
+                                listOf("পেশাদার", "বন্ধুভাবাপন্ন", "সৃজনশীল", "সংক্ষিপ্ত")
+                            } else {
+                                listOf("Professional", "Friendly", "Creative", "Concise")
+                            },
                             selected = selectedOption2,
                             onSelect = { selectedOption2 = it },
                         )
                     }
                     StudioTool.TRANSLATOR -> {
                         ChipRow(
-                            label = "কোন ভাষায় অনুবাদ করবেন",
+                            label = if (bn) "কোন ভাষায় অনুবাদ করবেন" else "Target language",
                             options = listOf("English", "বাংলা", "हिन्दी", "العربية"),
                             selected = selectedOption1,
                             onSelect = { selectedOption1 = it },
@@ -408,15 +423,15 @@ private fun StudioToolDetailScreen(
                     }
                     StudioTool.QUIZ -> {
                         ChipRow(
-                            label = "কঠিনতা",
-                            options = listOf("সহজ", "মাঝারি", "কঠিন"),
+                            label = if (bn) "কঠিনতা" else "Difficulty",
+                            options = if (bn) listOf("সহজ", "মাঝারি", "কঠিন") else listOf("Easy", "Medium", "Hard"),
                             selected = selectedOption1,
                             onSelect = { selectedOption1 = it },
                         )
                     }
                     StudioTool.CODE_HELPER -> {
                         ChipRow(
-                            label = "প্রোগ্রামিং ভাষা",
+                            label = if (bn) "প্রোগ্রামিং ভাষা" else "Programming language",
                             options = listOf("Kotlin", "Python", "JavaScript", "Java", "C++"),
                             selected = selectedOption1,
                             onSelect = { selectedOption1 = it },
@@ -426,11 +441,11 @@ private fun StudioToolDetailScreen(
                 }
 
                 val placeholderText = when (tool) {
-                    StudioTool.WRITER -> "যেমন: ছুটির জন্য অফিসিয়াল ইমেইল লিখো…"
-                    StudioTool.TRANSLATOR -> "যে লেখাটি অনুবাদ করতে চান তা এখানে লিখুন বা পেস্ট করুন…"
-                    StudioTool.SUMMARIZER -> "দীর্ঘ আর্টিকেল, নোট বা সংবাদ এখানে পেস্ট করুন…"
-                    StudioTool.QUIZ -> "যেমন: বাংলাদেশের ইতিহাস, পদার্থবিজ্ঞান, ইংরেজি গ্রামার…"
-                    StudioTool.CODE_HELPER -> "আপনার কোড বা প্রোগ্রামিং প্রশ্ন এখানে লিখুন…"
+                    StudioTool.WRITER -> if (bn) "যেমন: ছুটির জন্য অফিসিয়াল ইমেইল লিখো…" else "e.g., Write a leave request email to my manager…"
+                    StudioTool.TRANSLATOR -> if (bn) "যে লেখাটি অনুবাদ করতে চান তা এখানে লিখুন বা পেস্ট করুন…" else "Type or paste text to translate…"
+                    StudioTool.SUMMARIZER -> if (bn) "দীর্ঘ আর্টিকেল, নোট বা সংবাদ এখানে পেস্ট করুন…" else "Paste a long article, notes, or news here…"
+                    StudioTool.QUIZ -> if (bn) "যেমন: বাংলাদেশের ইতিহাস, পদার্থবিজ্ঞান, ইংরেজি গ্রামার…" else "e.g., Organic Chemistry, World History, Android Dev…"
+                    StudioTool.CODE_HELPER -> if (bn) "আপনার কোড বা প্রোগ্রামিং প্রশ্ন এখানে লিখুন…" else "Paste your code or programming question here…"
                 }
 
                 OutlinedTextField(
@@ -464,7 +479,7 @@ private fun StudioToolDetailScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(stringResource(R.string.chat_thinking))
+                        Text(strings.thinking)
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.AutoAwesome,
@@ -473,7 +488,7 @@ private fun StudioToolDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.studio_generate),
+                            text = strings.generate,
                             style = MaterialTheme.typography.titleSmall,
                         )
                     }
@@ -489,28 +504,30 @@ private fun StudioToolDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Box(modifier = Modifier.padding(18.dp)) {
-                                TypingPulseIndicator()
+                                TypingPulseIndicator(strings = strings)
                             }
                         }
                     }
                     is StudioUiState.StreamingText -> {
-                        ResultTextCard(text = state.text, isStreaming = true)
+                        ResultTextCard(text = state.text, isStreaming = true, strings = strings)
                     }
                     is StudioUiState.SuccessText -> {
-                        ResultTextCard(text = state.text, isStreaming = false)
+                        ResultTextCard(text = state.text, isStreaming = false, strings = strings)
                     }
                     is StudioUiState.SuccessSummary -> {
-                        SummaryResultCard(summary = state.summary)
+                        SummaryResultCard(summary = state.summary, strings = strings)
                     }
                     is StudioUiState.SuccessQuiz -> {
                         QuizResultSection(
                             state = state,
+                            strings = strings,
                             onSelectAnswer = onSelectQuizAnswer,
                         )
                     }
                     is StudioUiState.Error -> {
                         ErrorBanner(
                             message = state.message,
+                            strings = strings,
                             onRetry = onGenerate,
                         )
                     }
@@ -561,6 +578,7 @@ private fun ChipRow(
 private fun ResultTextCard(
     text: String,
     isStreaming: Boolean,
+    strings: UiStrings,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -578,7 +596,7 @@ private fun ResultTextCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.studio_result),
+                    text = strings.result,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -587,7 +605,7 @@ private fun ResultTextCard(
                         IconButton(onClick = { clipboard.setText(AnnotatedString(text)) }) {
                             Icon(
                                 imageVector = Icons.Outlined.ContentCopy,
-                                contentDescription = stringResource(R.string.chat_copy),
+                                contentDescription = strings.copy,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -597,12 +615,12 @@ private fun ResultTextCard(
                                     putExtra(Intent.EXTRA_TEXT, text)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, context.getString(R.string.chat_share)))
+                                context.startActivity(Intent.createChooser(sendIntent, strings.share))
                             },
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
-                                contentDescription = stringResource(R.string.chat_share),
+                                contentDescription = strings.share,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -616,7 +634,10 @@ private fun ResultTextCard(
 }
 
 @Composable
-private fun SummaryResultCard(summary: SummaryResult) {
+private fun SummaryResultCard(
+    summary: SummaryResult,
+    strings: UiStrings,
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -639,7 +660,7 @@ private fun SummaryResultCard(summary: SummaryResult) {
             )
             if (summary.keyPoints.isNotEmpty()) {
                 Text(
-                    text = "মূল পয়েন্টসমূহ",
+                    text = strings.keyPointsLabel,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.secondary,
                 )
@@ -673,7 +694,7 @@ private fun SummaryResultCard(summary: SummaryResult) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "করণীয় / সিদ্ধান্ত",
+                            text = strings.actionItemsLabel,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -694,6 +715,7 @@ private fun SummaryResultCard(summary: SummaryResult) {
 @Composable
 private fun QuizResultSection(
     state: StudioUiState.SuccessQuiz,
+    strings: UiStrings,
     onSelectAnswer: (Int, Int) -> Unit,
 ) {
     val answeredCount = state.selectedAnswers.size
@@ -830,7 +852,7 @@ private fun QuizResultSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "কুইজ সম্পন্ন! আপনার স্কোর: $correctCount / ${state.questions.size}",
+                    text = "${strings.quizCompletePrefix}: $correctCount / ${state.questions.size}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(16.dp),

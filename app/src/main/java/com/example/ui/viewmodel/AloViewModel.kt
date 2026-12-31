@@ -15,14 +15,18 @@ import com.example.data.ConversationEntity
 import com.example.data.PreferencesStore
 import com.example.ui.model.AppTab
 import com.example.ui.model.ChatUiMessage
+import com.example.ui.model.GameType
 import com.example.ui.model.ResponseLanguage
 import com.example.ui.model.StudioTool
 import com.example.ui.model.StudioUiState
 import com.example.ui.model.ThemePreference
+import com.example.ui.model.UiLanguage
+import com.example.ui.model.uiStringsFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +38,8 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private const val TAG = "AloViewModel"
-private const val MAX_IMAGE_DIMENSION = 1024
+private const val MAX_IMAGE_DIMENSION = 768
+private const val STREAM_UI_THROTTLE_MS = 35L
 
 class AloViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -46,6 +51,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
     val activeTab: StateFlow<AppTab> = _activeTab.asStateFlow()
 
     val themePreference: StateFlow<ThemePreference> = prefs.themePreference
+    val uiLanguage: StateFlow<UiLanguage> = prefs.uiLanguage
     val responseLanguage: StateFlow<ResponseLanguage> = prefs.responseLanguage
 
     val savedConversations: StateFlow<List<ConversationEntity>> = repository.conversations
@@ -76,6 +82,9 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeStudioTool = MutableStateFlow<StudioTool?>(null)
     val activeStudioTool: StateFlow<StudioTool?> = _activeStudioTool.asStateFlow()
 
+    private val _activeGame = MutableStateFlow<GameType?>(null)
+    val activeGame: StateFlow<GameType?> = _activeGame.asStateFlow()
+
     private val _studioState = MutableStateFlow<StudioUiState>(StudioUiState.Idle)
     val studioState: StateFlow<StudioUiState> = _studioState.asStateFlow()
 
@@ -87,8 +96,20 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
         _activeTab.value = tab
     }
 
+    fun openGame(game: GameType) {
+        _activeGame.value = game
+    }
+
+    fun closeGame() {
+        _activeGame.value = null
+    }
+
     fun setThemePreference(preference: ThemePreference) {
         prefs.setThemePreference(preference)
+    }
+
+    fun setUiLanguage(language: UiLanguage) {
+        prefs.setUiLanguage(language)
     }
 
     fun setResponseLanguage(language: ResponseLanguage) {
@@ -113,7 +134,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             if (bitmap != null) {
                 _attachedImage.value = bitmap
             } else {
-                _chatNotice.value = getApplication<Application>().getString(R.string.error_photo_load)
+                _chatNotice.value = uiStringsFor(uiLanguage.value).photoLoadError
             }
         }
     }
@@ -195,12 +216,33 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
         val image = _attachedImage.value
         if (rawText.isEmpty() && image == null) return
 
-        val prompt = rawText.ifEmpty {
-            getApplication<Application>().getString(R.string.chat_photo_prompt_default)
-        }
+        maybeAutoSwitchUiLanguage(rawText)
+        val strings = uiStringsFor(uiLanguage.value)
+        val prompt = rawText.ifEmpty { strings.photoDefaultPrompt }
         _inputText.value = ""
         _attachedImage.value = null
         sendMessageInternal(prompt, image, appendUserBubble = true)
+    }
+
+    private fun maybeAutoSwitchUiLanguage(text: String) {
+        if (text.isBlank()) return
+        val lower = text.lowercase()
+        val requestsEnglish = lower.contains("in english") ||
+            lower.contains("english mode") ||
+            lower.contains("switch to english") ||
+            lower.contains("speak english") ||
+            lower.contains("ইংরেজিতে") ||
+            lower.contains("সব ইংরেজি")
+        val hasBengaliScript = text.any { it in '\u0980'..'\u09FF' }
+        val requestsBengali = lower.contains("bangla") ||
+            lower.contains("bengali") ||
+            lower.contains("বাংলা") ||
+            lower.contains("সব বাংলা")
+
+        when {
+            requestsEnglish && !requestsBengali -> prefs.setUiLanguage(UiLanguage.ENGLISH)
+            hasBengaliScript || requestsBengali -> prefs.setUiLanguage(UiLanguage.BENGALI)
+        }
     }
 
     private fun sendMessageInternal(
@@ -208,7 +250,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
         image: Bitmap?,
         appendUserBubble: Boolean,
     ) {
-        val app = getApplication<Application>()
+        val strings = uiStringsFor(uiLanguage.value)
         val historySnapshot = _messages.value.filter { !it.isError && !it.isStreaming }
         val userMsgId = UUID.randomUUID().toString()
         val assistantMsgId = UUID.randomUUID().toString()
@@ -238,37 +280,49 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
 
         chatJob = viewModelScope.launch {
             try {
-                val convId = _currentConversationId.value ?: repository.createConversation(
-                    title = prompt,
-                    firstPreview = prompt,
-                ).also { _currentConversationId.value = it }
+                // Save conversation & user message concurrently so Gemini streaming starts immediately.
+                val convIdDeferred = async(Dispatchers.IO) {
+                    val existing = _currentConversationId.value
+                    val convId = existing ?: repository.createConversation(
+                        title = prompt,
+                        firstPreview = prompt,
+                    ).also { _currentConversationId.value = it }
 
-                if (appendUserBubble) {
-                    repository.appendMessage(
-                        conversationId = convId,
-                        isUser = true,
-                        text = prompt,
-                        hasImage = image != null,
-                    )
+                    if (appendUserBubble) {
+                        repository.appendMessage(
+                            conversationId = convId,
+                            isUser = true,
+                            text = prompt,
+                            hasImage = image != null,
+                        )
+                    }
+                    convId
                 }
 
+                var lastEmitMs = 0L
                 val fullReply = aiService.streamChatMessage(
                     historyMessages = historySnapshot,
                     userPrompt = prompt,
                     attachedBitmap = image,
                     language = responseLanguage.value,
                     onStreamChunk = { partialText ->
-                        _messages.update { list ->
-                            list.map { msg ->
-                                if (msg.id == assistantMsgId) {
-                                    msg.copy(text = partialText, isStreaming = true)
-                                } else {
-                                    msg
+                        val now = System.currentTimeMillis()
+                        if (lastEmitMs == 0L || now - lastEmitMs >= STREAM_UI_THROTTLE_MS) {
+                            lastEmitMs = now
+                            _messages.update { list ->
+                                list.map { msg ->
+                                    if (msg.id == assistantMsgId) {
+                                        msg.copy(text = partialText, isStreaming = true)
+                                    } else {
+                                        msg
+                                    }
                                 }
                             }
                         }
                     },
                 )
+
+                val convId = convIdDeferred.await()
 
                 if (fullReply.isNotBlank()) {
                     _messages.update { list ->
@@ -280,24 +334,26 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
-                    repository.appendMessage(
-                        conversationId = convId,
-                        isUser = false,
-                        text = fullReply,
-                    )
+                    withContext(Dispatchers.IO) {
+                        repository.appendMessage(
+                            conversationId = convId,
+                            isUser = false,
+                            text = fullReply,
+                        )
+                    }
                     lastFailedPrompt = null
                 } else {
-                    showChatError(assistantMsgId, app.getString(R.string.error_empty_response))
+                    showChatError(assistantMsgId, strings.errorEmpty)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Chat generation timed out", e)
-                showChatError(assistantMsgId, app.getString(R.string.error_timeout))
+                showChatError(assistantMsgId, strings.errorTimeout)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Chat generation failed", e)
                 val friendly = e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: app.getString(R.string.error_generic)
+                    ?: strings.errorGeneric
                 showChatError(assistantMsgId, friendly)
             } finally {
                 _isGeneratingChat.value = false
@@ -351,7 +407,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             Translate the following text naturally and accurately into $targetLanguage.
             Provide:
             1. The main natural translation
-            2. A brief tone/context note if helpful (in Bengali or matching user language)
+            2. A brief tone/context note if helpful (in the user's language)
 
             Text to translate:
             $sourceText
@@ -373,7 +429,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun runStudioStream(prompt: String) {
-        val app = getApplication<Application>()
+        val strings = uiStringsFor(uiLanguage.value)
         studioJob?.cancel()
         _studioState.value = StudioUiState.Loading
         studioJob = viewModelScope.launch {
@@ -384,17 +440,17 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                 if (result.isNotBlank()) {
                     _studioState.value = StudioUiState.SuccessText(result)
                 } else {
-                    _studioState.value = StudioUiState.Error(app.getString(R.string.error_empty_response))
+                    _studioState.value = StudioUiState.Error(strings.errorEmpty)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Studio stream timed out", e)
-                _studioState.value = StudioUiState.Error(app.getString(R.string.error_timeout))
+                _studioState.value = StudioUiState.Error(strings.errorTimeout)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Studio stream failed", e)
                 _studioState.value = StudioUiState.Error(
-                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: app.getString(R.string.error_generic),
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: strings.errorGeneric,
                 )
             }
         }
@@ -402,7 +458,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runSummarizer(sourceText: String) {
         if (sourceText.isBlank()) return
-        val app = getApplication<Application>()
+        val strings = uiStringsFor(uiLanguage.value)
         studioJob?.cancel()
         _studioState.value = StudioUiState.Loading
         studioJob = viewModelScope.launch {
@@ -411,13 +467,13 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                 _studioState.value = StudioUiState.SuccessSummary(summary)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Summary timed out", e)
-                _studioState.value = StudioUiState.Error(app.getString(R.string.error_timeout))
+                _studioState.value = StudioUiState.Error(strings.errorTimeout)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Summary failed", e)
                 _studioState.value = StudioUiState.Error(
-                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: app.getString(R.string.error_generic),
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: strings.errorGeneric,
                 )
             }
         }
@@ -425,7 +481,7 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runQuizMaker(topic: String, difficulty: String) {
         if (topic.isBlank()) return
-        val app = getApplication<Application>()
+        val strings = uiStringsFor(uiLanguage.value)
         studioJob?.cancel()
         _studioState.value = StudioUiState.Loading
         studioJob = viewModelScope.launch {
@@ -437,13 +493,13 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Quiz generation timed out", e)
-                _studioState.value = StudioUiState.Error(app.getString(R.string.error_timeout))
+                _studioState.value = StudioUiState.Error(strings.errorTimeout)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Quiz generation failed", e)
                 _studioState.value = StudioUiState.Error(
-                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: app.getString(R.string.error_generic),
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: strings.errorGeneric,
                 )
             }
         }

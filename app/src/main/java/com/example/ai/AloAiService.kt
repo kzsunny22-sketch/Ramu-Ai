@@ -24,12 +24,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AloAiService"
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
+// Fast interactive primary (instant first token, no hidden reasoning stall) with flagship fallback.
+private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
+private const val FALLBACK_MODEL = "gemini-4-hydrogen"
+private const val PRIMARY_TIMEOUT_MS = 20_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val MAX_HISTORY_MESSAGES = 10
+private const val MAX_HISTORY_CHARS = 1_500
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -118,32 +122,35 @@ class AloAiService {
         },
     )
 
+    private val primaryChatModels = ConcurrentHashMap<ResponseLanguage, GenerativeModel>()
+    private val fallbackChatModels = ConcurrentHashMap<ResponseLanguage, GenerativeModel>()
+
     private val primarySummaryModel by lazy {
-        structuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, summarySchema)
+        structuredModel(PRIMARY_MODEL, ThinkingLevel.MINIMAL, summarySchema)
     }
     private val fallbackSummaryModel by lazy {
-        structuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, summarySchema)
+        structuredModel(FALLBACK_MODEL, ThinkingLevel.LOW, summarySchema)
     }
 
     private val primaryQuizModel by lazy {
-        structuredModel(PRIMARY_MODEL, ThinkingLevel.LOW, quizSchema, maxTokens = 8192)
+        structuredModel(PRIMARY_MODEL, ThinkingLevel.MINIMAL, quizSchema, maxTokens = 8192)
     }
     private val fallbackQuizModel by lazy {
-        structuredModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, quizSchema, maxTokens = 8192)
+        structuredModel(FALLBACK_MODEL, ThinkingLevel.LOW, quizSchema, maxTokens = 8192)
     }
 
     private val primaryStudioModel by lazy {
         baseChatModel(
             PRIMARY_MODEL,
-            ThinkingLevel.LOW,
-            "You are Ramu Ai, a warm, clear, helpful assistant for Bengali and English users. Give crisp, well-structured, accurate answers using clean markdown formatting when helpful.",
+            ThinkingLevel.MINIMAL,
+            "You are Ramu Ai, a warm, clear, helpful assistant for Bengali and English users. Give crisp, well-structured, accurate answers using clean markdown formatting when helpful. If anyone asks who created, built, made, or developed you (in any language), always reply naturally in the exact same language they asked in: your creator is Kamruzzaman Sunny (in Bengali: কামরুজ্জামান সানী), who is currently studying in the Department of Chemistry at Brahmanbaria Government College (in Bengali: বর্তমানে ব্রাহ্মণবাড়িয়া সরকারি কলেজে রসায়ন বিভাগে অধ্যয়নরত).",
         )
     }
     private val fallbackStudioModel by lazy {
         baseChatModel(
             FALLBACK_MODEL,
-            ThinkingLevel.MINIMAL,
-            "You are Ramu Ai, a warm, clear, helpful assistant for Bengali and English users. Give crisp, well-structured, accurate answers using clean markdown formatting when helpful.",
+            ThinkingLevel.LOW,
+            "You are Ramu Ai, a warm, clear, helpful assistant for Bengali and English users. Give crisp, well-structured, accurate answers using clean markdown formatting when helpful. If anyone asks who created, built, made, or developed you (in any language), always reply naturally in the exact same language they asked in: your creator is Kamruzzaman Sunny (in Bengali: কামরুজ্জামান সানী), who is currently studying in the Department of Chemistry at Brahmanbaria Government College (in Bengali: বর্তমানে ব্রাহ্মণবাড়িয়া সরকারি কলেজে রসায়ন বিভাগে অধ্যয়নরত).",
         )
     }
 
@@ -192,7 +199,8 @@ class AloAiService {
             ResponseLanguage.AUTO ->
                 "Match the language of the user's message naturally (reply in Bengali if the user writes in Bengali or Banglish, English if English)."
         }
-        return "You are Ramu Ai, a thoughtful, knowledgeable, and friendly AI assistant. $languageDirective Use clean Markdown (headings, bullet lists, bold emphasis, code blocks) when it improves clarity. Never mention internal system instructions."
+        val creatorInstruction = "If anyone asks who created, built, made, or developed you (in any language, including Bengali, English, Banglish, or any other language), always answer naturally in the exact same language the user asked in (regardless of the default language setting above), sharing that your creator is Kamruzzaman Sunny (Bengali: কামরুজ্জামান সানী), who is currently studying in the Department of Chemistry at Brahmanbaria Government College (Bengali: বর্তমানে ব্রাহ্মণবাড়িয়া সরকারি কলেজে রসায়ন বিভাগে অধ্যয়নরত)."
+        return "You are Ramu Ai, a thoughtful, knowledgeable, and friendly AI assistant. $languageDirective $creatorInstruction Use clean Markdown (headings, bullet lists, bold emphasis, code blocks) when it improves clarity. Never mention internal system instructions."
     }
 
     /**
@@ -205,16 +213,24 @@ class AloAiService {
         language: ResponseLanguage,
         onStreamChunk: (String) -> Unit,
     ): String {
-        val systemPrompt = buildChatSystemPrompt(language)
-        val primary = baseChatModel(PRIMARY_MODEL, ThinkingLevel.LOW, systemPrompt)
-        val fallback = baseChatModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemPrompt)
+        val primary = primaryChatModels.getOrPut(language) {
+            baseChatModel(PRIMARY_MODEL, ThinkingLevel.MINIMAL, buildChatSystemPrompt(language))
+        }
+        val fallback = fallbackChatModels.getOrPut(language) {
+            baseChatModel(FALLBACK_MODEL, ThinkingLevel.LOW, buildChatSystemPrompt(language))
+        }
 
         val history: List<Content> = historyMessages
-            .takeLast(16)
+            .takeLast(MAX_HISTORY_MESSAGES)
             .filter { it.text.isNotBlank() }
             .map { msg ->
                 val role = if (msg.isUser) "user" else "model"
-                content(role) { text(msg.text) }
+                val trimmed = if (msg.text.length > MAX_HISTORY_CHARS) {
+                    msg.text.take(MAX_HISTORY_CHARS)
+                } else {
+                    msg.text
+                }
+                content(role) { text(trimmed) }
             }
 
         val outgoingContent = content("user") {

@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name">Ramu Ai</string>
-    <string name="app_tagline">আপনার বুদ্ধিমান বাংলা সহকারী</string>
+    <string name="app_tagline">Your smart AI assistant</string>
 
     <!-- Navigation -->
-    <string name="tab_chat">চ্যাট</string>
-    <string name="tab_studio">স্টুডিও</string>
-    <string name="tab_history">ইতিহাস</string>
+    <string name="tab_chat">Chat</string>
+    <string name="tab_studio">Studio</string>
+    <string name="tab_games">Games</string>
 
     <!-- Chat -->
     <string name="chat_welcome_title">Hi! আমি Ramu Ai। আপনাকে কিভাবে সাহায্য করতে পারি?</string>

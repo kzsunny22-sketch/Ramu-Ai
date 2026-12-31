@@ -347,6 +347,7 @@ private fun ActiveTabContent(
                 onAttachImageUri = viewModel::attachImageFromUri,
                 onRemoveImage = viewModel::removeAttachedImage,
                 onRetry = viewModel::retryLastMessage,
+                onRegenerate = viewModel::regenerateLastReply,
                 onNoticeShown = viewModel::clearChatNotice,
             )
         }

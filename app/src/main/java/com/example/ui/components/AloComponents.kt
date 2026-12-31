@@ -23,13 +23,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,10 +52,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -96,11 +102,15 @@ fun AloAvatar(
 fun MessageBubble(
     message: ChatUiMessage,
     strings: UiStrings = uiStringsFor(UiLanguage.ENGLISH),
+    isSpeaking: Boolean = false,
+    onToggleSpeak: (() -> Unit)? = null,
+    onRegenerate: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
     var copied by remember { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -265,10 +275,12 @@ fun MessageBubble(
                         } else if (message.isStreaming && message.text.isBlank()) {
                             TypingPulseIndicator(strings = strings)
                         } else {
-                            MarkdownText(
-                                markdown = message.text,
-                                textColor = MaterialTheme.colorScheme.onSurface,
-                            )
+                            SelectionContainer {
+                                MarkdownText(
+                                    markdown = message.text,
+                                    textColor = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -280,9 +292,11 @@ fun MessageBubble(
                     ) {
                         IconButton(
                             onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 clipboard.setText(AnnotatedString(message.text))
                                 copied = true
                             },
+                            modifier = Modifier.testTag("copy_reply_button"),
                         ) {
                             Icon(
                                 imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
@@ -295,6 +309,46 @@ fun MessageBubble(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                        if (onToggleSpeak != null) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleSpeak()
+                                },
+                                modifier = Modifier.testTag("speak_reply_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = if (strings.isBengali) {
+                                        if (isSpeaking) "পড়া থামান" else "শুনে নিন"
+                                    } else {
+                                        if (isSpeaking) "Stop reading" else "Read aloud"
+                                    },
+                                    tint = if (isSpeaking) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (onRegenerate != null) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRegenerate()
+                                },
+                                modifier = Modifier.testTag("regenerate_reply_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = if (strings.isBengali) "নতুন উত্তর দিন" else "Regenerate",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -303,6 +357,7 @@ fun MessageBubble(
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, strings.share))
                             },
+                            modifier = Modifier.testTag("share_reply_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,

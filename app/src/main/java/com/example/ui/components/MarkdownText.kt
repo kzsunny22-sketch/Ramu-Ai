@@ -14,16 +14,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -37,12 +44,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlinx.coroutines.delay
 
 private sealed interface MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Bullet(val text: String) : MarkdownBlock
     data class Numbered(val prefix: String, val text: String) : MarkdownBlock
+    data class Quote(val text: String) : MarkdownBlock
+    data object Divider : MarkdownBlock
     data class Code(val language: String, val content: String) : MarkdownBlock
 }
 
@@ -117,6 +127,39 @@ fun MarkdownText(
                     }
                 }
 
+                is MarkdownBlock.Quote -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f))
+                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Spacer(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = buildInlineAnnotated(block.text, codeBackground, accentColor),
+                            style = textStyle.copy(fontStyle = FontStyle.Italic),
+                            color = textColor.copy(alpha = 0.9f),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                is MarkdownBlock.Divider -> {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+
                 is MarkdownBlock.Code -> {
                     CodeBlockCard(
                         language = block.language,
@@ -143,6 +186,15 @@ private fun CodeBlockCard(
     code: String,
 ) {
     val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600)
+            copied = false
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -165,12 +217,15 @@ private fun CodeBlockCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(code)) },
+                    onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        copied = true
+                    },
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(R.string.chat_copy),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(if (copied) R.string.chat_copied else R.string.chat_copy),
+                        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -231,6 +286,14 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
 
         when {
             trimmed.isEmpty() -> flushParagraph()
+            trimmed == "---" || trimmed == "***" || trimmed == "___" -> {
+                flushParagraph()
+                result.add(MarkdownBlock.Divider)
+            }
+            trimmed.startsWith("> ") -> {
+                flushParagraph()
+                result.add(MarkdownBlock.Quote(trimmed.removePrefix("> ").trim()))
+            }
             trimmed.startsWith("### ") -> {
                 flushParagraph()
                 result.add(MarkdownBlock.Heading(3, trimmed.removePrefix("### ").trim()))

@@ -41,6 +41,23 @@ private const val TAG = "AloViewModel"
 private const val MAX_IMAGE_DIMENSION = 768
 private const val STREAM_UI_THROTTLE_MS = 35L
 
+private val STRONG_BANGLISH_TOKENS = setOf(
+    "kmn", "kemon", "achu", "acho", "achho", "achhi", "kivabe", "kmne", "korcho",
+    "korso", "korbo", "korte", "dhonnobad", "banayeche", "banaise", "banaisos",
+    "nirmata", "kothay", "shomoy", "somoy", "bujhlam", "bujhi", "tomake", "tmk",
+    "apnar", "khub", "onek", "bhalo", "valo", "lagbe", "parbo", "kisu", "kicu",
+    "ektu", "akhon", "ekhon", "naki", "sotti", "asole", "khabo", "jabo",
+)
+
+private val COMMON_BANGLISH_TOKENS = setOf(
+    "tumi", "tmi", "ami", "amr", "amar", "tomar", "tui", "tor", "apni", "ki", "ke",
+    "koro", "kori", "kore", "kor", "achi", "ache", "ase", "nai", "na", "ha", "hya",
+    "keno", "kno", "bol", "bolo", "bolen", "hobe", "hoy", "hoye", "paro", "pari",
+    "nam", "naam", "bhai", "vai", "apu", "chai", "dao", "den", "jano", "jani",
+    "din", "rat", "ghum", "mone", "mon", "ar", "ebong", "kintu", "taile", "tobe",
+    "eta", "ota", "seta", "eita", "oita", "sob", "shob", "kar", "kake",
+)
+
 class AloViewModel(application: Application) : AndroidViewModel(application) {
 
     private val aiService = AloAiService()
@@ -210,6 +227,20 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
         sendMessageInternal(prompt, bitmap, appendUserBubble = false)
     }
 
+    fun regenerateLastReply() {
+        if (_isGeneratingChat.value) return
+        val lastUser = _messages.value.lastOrNull { it.isUser } ?: return
+        val bitmap = lastUser.imageBitmap
+        _messages.update { list ->
+            if (list.isNotEmpty() && !list.last().isUser) {
+                list.dropLast(1)
+            } else {
+                list
+            }
+        }
+        sendMessageInternal(lastUser.text, bitmap, appendUserBubble = false)
+    }
+
     fun sendMessage() {
         if (_isGeneratingChat.value) return
         val rawText = _inputText.value.trim()
@@ -231,18 +262,34 @@ class AloViewModel(application: Application) : AndroidViewModel(application) {
             lower.contains("english mode") ||
             lower.contains("switch to english") ||
             lower.contains("speak english") ||
+            lower.contains("english e bolo") ||
+            lower.contains("ingrejite") ||
+            lower.contains("sob english") ||
             lower.contains("ইংরেজিতে") ||
             lower.contains("সব ইংরেজি")
         val hasBengaliScript = text.any { it in '\u0980'..'\u09FF' }
         val requestsBengali = lower.contains("bangla") ||
             lower.contains("bengali") ||
+            lower.contains("banglish") ||
             lower.contains("বাংলা") ||
             lower.contains("সব বাংলা")
+        val isBanglish = isBanglishText(lower)
 
         when {
             requestsEnglish && !requestsBengali -> prefs.setUiLanguage(UiLanguage.ENGLISH)
-            hasBengaliScript || requestsBengali -> prefs.setUiLanguage(UiLanguage.BENGALI)
+            hasBengaliScript || requestsBengali || isBanglish -> prefs.setUiLanguage(UiLanguage.BENGALI)
         }
+    }
+
+    private fun isBanglishText(lowerText: String): Boolean {
+        val tokens = lowerText
+            .split(Regex("[^a-zA-Z]+"))
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (tokens.isEmpty()) return false
+
+        if (tokens.any { it in STRONG_BANGLISH_TOKENS }) return true
+        return tokens.count { it in COMMON_BANGLISH_TOKENS } >= 2
     }
 
     private fun sendMessageInternal(

@@ -4,15 +4,27 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,10 +50,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Stop
@@ -50,19 +64,29 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,6 +94,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -81,6 +106,7 @@ import com.example.ui.components.MessageBubble
 import com.example.ui.model.ChatUiMessage
 import com.example.ui.model.UiStrings
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun ChatScreen(
@@ -99,12 +125,76 @@ fun ChatScreen(
     onAttachImageUri: (android.net.Uri) -> Unit,
     onRemoveImage: () -> Unit,
     onRetry: () -> Unit,
+    onRegenerate: () -> Unit = {},
     onNoticeShown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    var speakingMessageId by remember { mutableStateOf<String?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember(context) {
+        var instance: TextToSpeech? = null
+        instance = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                instance?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) {
+                        scope.launch {
+                            if (speakingMessageId == utteranceId) speakingMessageId = null
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        scope.launch {
+                            if (speakingMessageId == utteranceId) speakingMessageId = null
+                        }
+                    }
+                })
+            }
+        }
+        instance
+    }
+
+    DisposableEffect(tts) {
+        onDispose {
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+
+    val toggleSpeak: (ChatUiMessage) -> Unit = { msg ->
+        if (speakingMessageId == msg.id) {
+            tts.stop()
+            speakingMessageId = null
+        } else if (ttsReady) {
+            val cleaned = stripMarkdownForSpeech(msg.text)
+            val hasBengali = cleaned.any { it in '\u0980'..'\u09FF' }
+            val locale = if (hasBengali) Locale.forLanguageTag("bn-BD") else Locale.US
+            val res = tts.setLanguage(locale)
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.language = Locale.US
+            }
+            speakingMessageId = msg.id
+            tts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, msg.id)
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (strings.isBengali) "এই ডিভাইসে টেক্সট-টু-স্পিচ প্রস্তুত নয়।" else "Text-to-speech is not ready on this device.",
+                )
+            }
+        }
+    }
+
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            messages.isNotEmpty() && listState.canScrollForward
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -190,11 +280,49 @@ fun ChatScreen(
                             items = messages,
                             key = { _, item -> item.id },
                         ) { index, msg ->
-                            val isLastError = msg.isError && index == messages.lastIndex
-                            MessageBubble(
-                                message = msg,
-                                strings = strings,
-                                onRetry = if (isLastError) onRetry else null,
+                            val isLast = index == messages.lastIndex
+                            val isLastError = msg.isError && isLast
+                            val isLastAssistantDone = !msg.isUser && !msg.isError && !msg.isStreaming && isLast && !isGenerating
+                            Column {
+                                MessageBubble(
+                                    message = msg,
+                                    strings = strings,
+                                    isSpeaking = speakingMessageId == msg.id,
+                                    onToggleSpeak = { toggleSpeak(msg) },
+                                    onRegenerate = if (isLastAssistantDone) onRegenerate else null,
+                                    onRetry = if (isLastError) onRetry else null,
+                                )
+                                if (isLastAssistantDone) {
+                                    FollowUpChipsRow(
+                                        strings = strings,
+                                        onSelectPrompt = onStarterClick,
+                                        modifier = Modifier.padding(start = 42.dp, top = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showScrollToBottom,
+                        enter = fadeIn() + scaleIn(),
+                        exit = fadeOut() + scaleOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 12.dp),
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                scope.launch { listState.animateScrollToItem(messages.lastIndex) }
+                            },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("scroll_to_bottom_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = if (strings.isBengali) "নিচে যান" else "Scroll to bottom",
                             )
                         }
                     }
@@ -336,29 +464,72 @@ private fun GeminiWelcomeView(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
     val accentBrush = remember(primary, secondary) {
         Brush.linearGradient(colors = listOf(primary, secondary))
     }
+    val pulseTransition = rememberInfiniteTransition(label = "welcome_glow")
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
+        label = "halo_scale",
+    )
 
     Column(
         modifier = modifier
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primary.copy(alpha = 0.14f),
+                            secondary.copy(alpha = 0.08f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width / 2f, size.height * 0.28f),
+                        radius = size.minDimension * 0.65f,
+                    ),
+                    center = Offset(size.width / 2f, size.height * 0.28f),
+                    radius = size.minDimension * 0.65f,
+                )
+            }
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(accentBrush)
-                .padding(3.dp),
             contentAlignment = Alignment.Center,
+            modifier = Modifier.size(96.dp),
         ) {
-            AloAvatar(size = 66.dp)
+            Box(
+                modifier = Modifier
+                    .size(86.dp)
+                    .scale(haloScale)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                primary.copy(alpha = 0.28f),
+                                tertiary.copy(alpha = 0.10f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(accentBrush)
+                    .padding(3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AloAvatar(size = 66.dp)
+            }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         // Exact greeting preserved as requested by the user
         Text(
@@ -371,6 +542,16 @@ private fun GeminiWelcomeView(
         )
 
         Spacer(modifier = Modifier.height(10.dp))
+
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accentBrush),
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Text(
             text = strings.welcomeSubtitle,
@@ -644,3 +825,69 @@ private fun GeminiComposerBar(
         }
     }
 }
+
+@Composable
+private fun FollowUpChipsRow(
+    strings: UiStrings,
+    onSelectPrompt: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chips = remember(strings.isBengali) {
+        if (strings.isBengali) {
+            listOf(
+                "সহজ করে বলো" to "উপরের উত্তরটি আরও সহজ করে সংক্ষেপে বুঝিয়ে বলো।",
+                "উদাহরণ দাও" to "উপরের বিষয়টির ২-৩টি বাস্তব উদাহরণ দাও।",
+                "In English" to "Explain your previous answer clearly in English.",
+            )
+        } else {
+            listOf(
+                "Explain simply" to "Explain your previous answer in simpler terms.",
+                "Give examples" to "Give 2-3 practical examples for your previous answer.",
+                "বাংলায় বলো" to "উপরের উত্তরটি সহজ ও সাবলীল বাংলায় বুঝিয়ে বলো।",
+            )
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        chips.forEach { (label, prompt) ->
+            SuggestionChip(
+                onClick = { onSelectPrompt(prompt) },
+                label = {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                shape = CircleShape,
+                colors = SuggestionChipDefaults.suggestionChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.testTag("followup_chip_${label.lowercase().replace(" ", "_")}"),
+            )
+        }
+    }
+}
+
+private fun stripMarkdownForSpeech(markdown: String): String {
+    return markdown
+        .replace(Regex("```[\\s\\S]*?```"), " ")
+        .replace(Regex("[#>*_~`]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
